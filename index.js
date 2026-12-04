@@ -9,6 +9,8 @@
  * it loses nothing.
  */
 import { readFileSync } from 'node:fs'
+import { appendFile } from 'node:fs/promises'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -22,12 +24,14 @@ import { summarize } from './lib/metrics.js'
 import { areaOf } from './lib/area.js'
 import { countDocs, looksLikeIdentifier, openIndex, searchKeyword } from './lib/search/db.js'
 import { reindex, syncIndex } from './lib/search/indexer.js'
-import { listCandidates, readCandidate, rejectCandidate, writeCandidate } from './lib/candidates.js'
+import { archiveCandidate, listCandidates, readCandidate, rejectCandidate, writeCandidate } from './lib/candidates.js'
+import { applyCandidate } from './lib/apply.js'
+import { ensureDir } from './lib/fsx.js'
 import { budgetState, readUsage, recordUsage } from './lib/budget.js'
 import { contentText, looksLikeCorrection, runReview } from './lib/review.js'
 
 export const name = 'selflearn'
-export const inject = ['tools']
+export const inject = ['tools', 'subagents']
 
 /** Package version, read once so the status tool never guesses. */
 const VERSION = JSON.parse(
@@ -168,6 +172,56 @@ function buildTools(deps) {
       },
     }),
     defineTool({
+      name: 'selflearn_apply',
+      description:
+        'Apply an inbox candidate: write a rule into the plugin-owned block and commit it, stage a procedure, or record a decision. A dry run shows the resulting file without touching it.',
+      parameters: {
+        id: { type: 'string', required: true, description: 'Candidate id from selflearn_inbox' },
+        dryRun: { type: 'boolean', description: 'Show the change without writing or committing' },
+      },
+      output: json,
+      async execute(args) {
+        const candidate = await readCandidate(paths.inbox, String(args.id ?? ''))
+        if (candidate === null) return JSON.stringify({ ok: false, error: 'not-found' })
+
+        if (candidate.kind === 'decision') {
+          try {
+            const record = await writeDecision(paths.decisions, {
+              title: candidate.title ?? 'decision',
+              body: candidate.body ?? '',
+              area: candidate.scope,
+              evidence: candidate.evidence ?? [],
+              provenance: 'agent',
+            })
+            if (args.dryRun !== true) await archiveCandidate(paths.inbox, candidate.id, 'applied')
+            return JSON.stringify({ ok: true, kind: 'decision', id: record.id, dryRun: args.dryRun === true }, null, 2)
+          } catch (error) {
+            return JSON.stringify({ ok: false, error: error.message })
+          }
+        }
+
+        let outcome
+        try {
+          outcome = await applyCandidate({
+            candidate,
+            deps: { paths, areas: config.areas },
+            dryRun: args.dryRun === true,
+          })
+        } catch (error) {
+          return JSON.stringify({ ok: false, error: error.message })
+        }
+
+        if (args.dryRun !== true && outcome.ok) {
+          await archiveCandidate(paths.inbox, candidate.id, 'applied')
+          const line = `- ${new Date().toISOString()} ${candidate.id} ${candidate.kind} ${candidate.title ?? ''}\n`
+          await ensureDir(paths.root)
+            .then(() => appendFile(path.join(paths.root, 'CHANGELOG.md'), line, 'utf8'))
+            .catch(() => {})
+        }
+        return JSON.stringify(outcome, null, 2)
+      },
+    }),
+    defineTool({
       name: 'selflearn_review',
       description:
         'Run the background review over the current episode and put any proposals into the inbox. Normally runs on its own after a correction.',
@@ -247,12 +301,20 @@ export function apply(ctx, rawConfig) {
     return db
   }
 
+  /** AbortController per review run, so a stalled child cannot leak. */
+  const controllers = new Set()
+
   const startActivation = (request) => {
     const service = ctx.subagents ?? ctx.subagent
     if (service === undefined || typeof service.startActivation !== 'function') {
       throw new Error('subagent service is not available')
     }
-    return service.startActivation(request)
+    if (request.signal !== undefined) return service.startActivation(request)
+    const controller = new AbortController()
+    controllers.add(controller)
+    const timeout = setTimeout(() => controller.abort(), 120000)
+    if (typeof timeout.unref === 'function') timeout.unref()
+    return service.startActivation({ ...request, signal: controller.signal })
   }
 
   /** Recent decision titles, used to stop the reviewer repeating itself. */
