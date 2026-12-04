@@ -37,16 +37,17 @@ test('plugin entry registers its tools and disposes them', async (t) => {
     effect: (fn) => {
       effectDisposer = fn()
     },
+    on: () => {},
   }
 
   mod.apply(ctx, {})
   assert.deepEqual(
     registered.map((definition) => definition.name),
-    ['selflearn_status', 'selflearn_remember'],
+    ['selflearn_status', 'selflearn_remember', 'selflearn_metrics'],
   )
   assert.equal(typeof effectDisposer, 'function')
   effectDisposer()
-  assert.deepEqual(disposed, ['selflearn_status', 'selflearn_remember'])
+  assert.deepEqual(disposed, ['selflearn_status', 'selflearn_remember', 'selflearn_metrics'])
 })
 
 test('selflearn_remember writes a decision and refuses a duplicate', async (t) => {
@@ -61,6 +62,7 @@ test('selflearn_remember writes a decision and refuses a duplicate', async (t) =
     const ctx = {
       tools: { register: (definition) => { registered.push(definition); return () => {} } },
       effect: (fn) => { fn() },
+      on: () => {},
     }
     mod.apply(ctx, {})
     const remember = registered.find((definition) => definition.name === 'selflearn_remember')
