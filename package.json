@@ -1,6 +1,6 @@
 {
   "name": "dsh-selflearn",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Self-improvement loop for DeepSeek Harness: episode review, reviewable candidates, metrics and a monthly budget",
   "type": "module",
@@ -28,7 +28,8 @@
     "test": "node --test test/"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "@huggingface/transformers": "^4.3.2"
   },
   "engines": {
     "node": ">=22.19"

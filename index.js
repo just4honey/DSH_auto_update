@@ -22,8 +22,10 @@ import { listDecisions, writeDecision } from './lib/decisions.js'
 import { appendTask, makeTaskRecord, readTasks, withinDays } from './lib/journal.js'
 import { summarize } from './lib/metrics.js'
 import { areaOf } from './lib/area.js'
-import { countDocs, looksLikeIdentifier, openIndex, searchKeyword } from './lib/search/db.js'
-import { reindex, syncIndex } from './lib/search/indexer.js'
+import { countDocs, countVectors, looksLikeIdentifier, openIndex, searchKeyword, searchVectors } from './lib/search/db.js'
+import { reindex, syncIndex, syncVectors } from './lib/search/indexer.js'
+import { createEmbedder, defaultCacheDir } from './lib/search/embed.js'
+import { fuse } from './lib/search/fusion.js'
 import { archiveCandidate, listCandidates, readCandidate, rejectCandidate, writeCandidate } from './lib/candidates.js'
 import { applyCandidate } from './lib/apply.js'
 import { ensureDir } from './lib/fsx.js'
@@ -44,7 +46,7 @@ const VERSION = JSON.parse(
  * @returns {object[]} tool definitions.
  */
 function buildTools(deps) {
-  const { config, paths, index, startActivation, reviewNow } = deps
+  const { config, paths, index, startActivation, reviewNow, getEmbedder } = deps
   const json = {
     schema: { type: 'string' },
     render: (_args, value) => [{ type: 'text', text: value }],
@@ -141,13 +143,33 @@ function buildTools(deps) {
       async execute(args) {
         const db = index()
         const query = String(args.query ?? '')
-        const hits = searchKeyword(db, query, { limit: args.limit, area: args.area })
+        const limit = Number.isInteger(args.limit) && args.limit > 0 ? args.limit : 8
+        const identifier = looksLikeIdentifier(query)
+        const keyword = searchKeyword(db, query, { limit: 32, area: args.area })
+
+        let vector = []
+        let embedderError = null
+        if (config.search.enabled === true && countVectors(db) > 0) {
+          const embedder = getEmbedder()
+          const vectors = await embedder.embed([query])
+          if (vectors === null) embedderError = embedder.error()
+          else if (vectors[0] !== undefined) {
+            vector = searchVectors(db, vectors[0], { limit: 32, area: args.area })
+          }
+        }
+
+        const hits = fuse({ keyword, vector, alpha: config.search.alpha, limit, identifier })
         return JSON.stringify(
           {
             query,
-            mode: looksLikeIdentifier(query) ? 'identifier-first' : 'prose',
+            mode: vector.length > 0 ? 'hybrid' : 'keyword-only',
+            identifier,
             hits,
+            keywordHits: keyword.length,
+            vectorHits: vector.length,
+            vectors: countVectors(db),
             total: countDocs(db),
+            embedderError: embedderError ?? undefined,
             empty: countDocs(db) === 0 ? 'index is empty; call selflearn_reindex' : undefined,
           },
           null,
@@ -168,7 +190,11 @@ function buildTools(deps) {
         const mode = args.mode === 'rebuild' ? 'rebuild' : 'sync'
         const result =
           mode === 'rebuild' ? await reindex(db, { paths }) : await syncIndex(db, { paths })
-        return JSON.stringify({ mode, ...result }, null, 2)
+        const vectors =
+          config.search.enabled === true
+            ? await syncVectors(db, { embedder: getEmbedder() })
+            : { embedded: 0, failed: false, skipped: true }
+        return JSON.stringify({ mode, ...result, vectors }, null, 2)
       },
     }),
     defineTool({
@@ -296,6 +322,16 @@ export function apply(ctx, rawConfig) {
 
   const counters = new Map()
   let db = null
+  let embedder = null
+  const getEmbedder = () => {
+    if (embedder === null) {
+      embedder = createEmbedder({
+        model: config.search.model,
+        cacheDir: defaultCacheDir(paths.models),
+      })
+    }
+    return embedder
+  }
   const index = () => {
     if (db === null) db = openIndex(paths.index)
     return db
@@ -383,7 +419,7 @@ export function apply(ctx, rawConfig) {
   }
 
   ctx.effect(() => {
-    const disposers = buildTools({ config, paths, index, startActivation, reviewNow }).map(
+    const disposers = buildTools({ config, paths, index, startActivation, reviewNow, getEmbedder }).map(
       (definition) => ctx.tools.register(definition),
     )
     return () => {

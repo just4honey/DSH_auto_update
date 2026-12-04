@@ -88,3 +88,59 @@ test('searchKeyword on an empty index returns no hits', async () => {
   assert.deepEqual(searchKeyword(db, 'anything'), [])
   db.close()
 })
+
+test('vectors round-trip and answer a cosine query', async () => {
+  const { db } = await tempDb()
+  const { upsertVector, searchVectors, countVectors, readVector } = await import('../lib/search/db.js')
+  const { upsertDoc } = await import('../lib/search/db.js')
+  upsertDoc(db, { doc_id: 'a', kind: 'decision', area: 'work', title: 'A', body: 'alpha' })
+  upsertDoc(db, { doc_id: 'b', kind: 'decision', area: 'work', title: 'B', body: 'beta' })
+  upsertVector(db, { docId: 'a', model: 'm', vector: Float32Array.from([1, 0, 0]) })
+  upsertVector(db, { docId: 'b', model: 'm', vector: Float32Array.from([0, 1, 0]) })
+
+  assert.equal(countVectors(db), 2)
+  assert.deepEqual(Array.from(readVector(db, 'a').vector), [1, 0, 0])
+
+  const hits = searchVectors(db, Float32Array.from([0.9, 0.1, 0]), { limit: 2 })
+  assert.equal(hits[0].id, 'a')
+  assert.ok(hits[0].score > hits[1].score)
+  db.close()
+})
+
+test('syncVectors embeds only documents without a vector', async () => {
+  const { db } = await tempDb()
+  const home = await mkdtemp(path.join(os.tmpdir(), 'selflearn-vec-'))
+  const paths = { decisions: path.join(home, 'decisions'), tasks: path.join(home, 'journal', 'tasks.jsonl') }
+  await writeDecision(paths.decisions, { title: 'One', body: 'first', area: 'harness' })
+  await writeDecision(paths.decisions, { title: 'Two', body: 'second', area: 'harness' })
+  const { reindex, syncVectors } = await import('../lib/search/indexer.js')
+  await reindex(db, { paths })
+
+  let calls = 0
+  const embedder = {
+    model: 'fake',
+    async embed(texts) {
+      calls += 1
+      return texts.map(() => Float32Array.from([0.5, 0.5]))
+    },
+  }
+  const first = await syncVectors(db, { embedder })
+  assert.equal(first.embedded, 2)
+  const second = await syncVectors(db, { embedder })
+  assert.equal(second.embedded, 0)
+  assert.equal(calls, 1)
+  db.close()
+})
+
+test('syncVectors reports an unavailable embedder instead of throwing', async () => {
+  const { db } = await tempDb()
+  const home = await mkdtemp(path.join(os.tmpdir(), 'selflearn-vec2-'))
+  const paths = { decisions: path.join(home, 'decisions'), tasks: path.join(home, 'journal', 'tasks.jsonl') }
+  await writeDecision(paths.decisions, { title: 'One', body: 'first', area: 'harness' })
+  const { reindex, syncVectors } = await import('../lib/search/indexer.js')
+  await reindex(db, { paths })
+  const result = await syncVectors(db, { embedder: { model: 'fake', embed: async () => null } })
+  assert.equal(result.failed, true)
+  assert.equal(result.error, 'embedder-unavailable')
+  db.close()
+})
