@@ -69,6 +69,7 @@ The row config accepts these keys; anything else is ignored with a warning:
 node scripts/init-core.mjs              # git + .gitignore + rules block in $DSH_HOME
 node scripts/bootstrap-areas.mjs        # five working spaces with AGENTS.local.md
 node scripts/purge-legacy-memory.mjs --confirm
+node scripts/eval-search.mjs [queries.json]   # keyword vs vector vs hybrid MRR
 ```
 
 ## Test

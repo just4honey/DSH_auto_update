@@ -25,7 +25,8 @@
     }
   },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "eval": "node scripts/eval-search.mjs"
   },
   "dependencies": {
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
