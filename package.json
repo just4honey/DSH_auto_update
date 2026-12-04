@@ -1,0 +1,33 @@
+{
+  "name": "dsh-selflearn",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Self-improvement loop for DeepSeek Harness: episode review, reviewable candidates, metrics and a monthly budget",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "docs"
+  ],
+  "icon": "icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=22.19"
+  }
+}
