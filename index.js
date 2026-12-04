@@ -1,9 +1,12 @@
 /**
  * dsh-selflearn — the self-improvement loop for DeepSeek Harness.
  *
- * M0 added the diagnostic tool, M1 the decision store, M2 the task journal and
- * metrics. Every registration is owned by the plugin's effect, so unloading the
- * bundle removes it.
+ * M0: diagnostic tool. M1: decision store. M2: task journal and metrics.
+ * M3: keyword search over decisions and episodes.
+ *
+ * Every registration is owned by the plugin's effect, so unloading the bundle
+ * removes it. The search index is a projection of the Markdown stores: deleting
+ * it loses nothing.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +20,8 @@ import { writeDecision } from './lib/decisions.js'
 import { appendTask, makeTaskRecord, readTasks, withinDays } from './lib/journal.js'
 import { summarize } from './lib/metrics.js'
 import { areaOf } from './lib/area.js'
+import { countDocs, looksLikeIdentifier, openIndex, searchKeyword } from './lib/search/db.js'
+import { reindex, syncIndex } from './lib/search/indexer.js'
 
 export const name = 'selflearn'
 export const inject = ['tools']
@@ -28,10 +33,10 @@ const VERSION = JSON.parse(
 
 /**
  * Build the model-facing tools for one plugin instance.
- * @param {{config: object, paths: Record<string, string>}} deps - resolved plugin state.
+ * @param {{config: object, paths: Record<string, string>, index: () => object}} deps - plugin state.
  * @returns {object[]} tool definitions.
  */
-function buildTools({ config, paths }) {
+function buildTools({ config, paths, index }) {
   return [
     defineTool({
       name: 'selflearn_status',
@@ -120,6 +125,58 @@ function buildTools({ config, paths }) {
         )
       },
     }),
+    defineTool({
+      name: 'selflearn_search',
+      description:
+        'Search recorded decisions and past task episodes. Identifier-like queries (codes, paths, quoted phrases) go to the keyword stream first; prose queries rely on the same index in this milestone.',
+      parameters: {
+        query: { type: 'string', required: true, description: 'What to look for' },
+        limit: { type: 'number', description: 'Maximum hits; defaults to 8' },
+        area: { type: 'string', description: 'Restrict hits to one area' },
+      },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      async execute(args) {
+        const db = index()
+        const query = String(args.query ?? '')
+        const hits = searchKeyword(db, query, { limit: args.limit, area: args.area })
+        return JSON.stringify(
+          {
+            query,
+            mode: looksLikeIdentifier(query) ? 'identifier-first' : 'prose',
+            hits,
+            total: countDocs(db),
+            empty: countDocs(db) === 0 ? 'index is empty; call selflearn_reindex' : undefined,
+          },
+          null,
+          2,
+        )
+      },
+    }),
+    defineTool({
+      name: 'selflearn_reindex',
+      description:
+        'Rebuild the search index from decision files and the task journal. The index is derived, so this is always safe.',
+      parameters: {
+        mode: {
+          type: 'string',
+          description: 'rebuild (drop and refill) or sync (incremental); defaults to sync',
+        },
+      },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      async execute(args) {
+        const db = index()
+        const mode = args.mode === 'rebuild' ? 'rebuild' : 'sync'
+        const result =
+          mode === 'rebuild' ? await reindex(db, { paths }) : await syncIndex(db, { paths })
+        return JSON.stringify({ mode, ...result }, null, 2)
+      },
+    }),
   ]
 }
 
@@ -156,20 +213,30 @@ export function apply(ctx, rawConfig) {
 
   /** Per-agent counters for the turn in progress. */
   const counters = new Map()
+  /** Lazily opened search index; most sessions never touch it. */
+  let db = null
+  const index = () => {
+    if (db === null) db = openIndex(paths.index)
+    return db
+  }
 
   ctx.effect(() => {
-    const disposers = buildTools({ config, paths }).map((definition) =>
+    const disposers = buildTools({ config, paths, index }).map((definition) =>
       ctx.tools.register(definition),
     )
     return () => {
       for (const dispose of disposers) {
         if (typeof dispose === 'function') dispose()
       }
+      if (db !== null) {
+        db.close()
+        db = null
+      }
     }
   })
 
   ctx.on('tools/result', (exec) => {
-    const agent = agentOf(exec) ?? (exec && typeof exec === 'object' ? exec.agent ?? null : null)
+    const agent = agentOf(exec)
     const id = agent?.id ?? exec?.agentId
     if (typeof id !== 'string') return
     const now = new Date()
