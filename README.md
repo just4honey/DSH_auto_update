@@ -39,7 +39,7 @@ The row config accepts these keys; anything else is ignored with a warning:
 | `budget.warnAt` | `0.8` | Warn in the weekly session at this share |
 | `search.enabled` | `true` | Keep a search index over decisions and episodes |
 | `search.alpha` | `0.7` | Weight of the semantic stream in hybrid search |
-| `search.model` | `Xenova/all-MiniLM-L6-v2` | Local embedding model |
+| `search.model` | `Xenova/paraphrase-multilingual-MiniLM-L12-v2` | Local embedding model |
 | `journal.acceptAfterDays` | `7` | Days without edits before a task counts as accepted |
 
 ## Tools

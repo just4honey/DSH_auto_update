@@ -24,6 +24,12 @@ test('normalizeScores tolerates an empty stream', () => {
   assert.equal(normalizeScores([]).size, 0)
 })
 
+test('normalizeScores clamps cosine scores instead of rescaling them', () => {
+  const scores = normalizeScores([{ id: 'a', score: 0.25 }, { id: 'b', score: 0.1 }], 'clamp')
+  assert.equal(scores.get('a'), 0.25)
+  assert.equal(scores.get('b'), 0.1)
+})
+
 test('fuse prefers the dense stream for prose', () => {
   const hits = fuse({
     keyword: [{ id: 'k', title: 'keyword', score: 1 }],
@@ -31,6 +37,7 @@ test('fuse prefers the dense stream for prose', () => {
     alpha: 0.7,
   })
   assert.equal(hits[0].id, 'v')
+  assert.ok(hits[0].score < 0.9, 'a fused score must not exceed the strongest stream')
 })
 
 test('fuse prefers the keyword stream for identifier queries', () => {

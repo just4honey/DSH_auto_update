@@ -154,7 +154,7 @@ function buildTools(deps) {
           const vectors = await embedder.embed([query])
           if (vectors === null) embedderError = embedder.error()
           else if (vectors[0] !== undefined) {
-            vector = searchVectors(db, vectors[0], { limit: 32, area: args.area })
+            vector = searchVectors(db, vectors[0], { limit: 32, area: args.area, model: embedder.model })
           }
         }
 
