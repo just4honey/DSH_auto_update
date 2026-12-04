@@ -2,7 +2,7 @@
  * dsh-selflearn — the self-improvement loop for DeepSeek Harness.
  *
  * M0: diagnostic tool. M1: decision store. M2: task journal and metrics.
- * M3: keyword search over decisions and episodes.
+ * M3: keyword search. M4: background review, candidate inbox, monthly budget.
  *
  * Every registration is owned by the plugin's effect, so unloading the bundle
  * removes it. The search index is a projection of the Markdown stores: deleting
@@ -16,12 +16,15 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { loadConfig } from './lib/config.js'
 import { resolvePaths } from './lib/paths.js'
 import { buildStatus } from './lib/status.js'
-import { writeDecision } from './lib/decisions.js'
+import { listDecisions, writeDecision } from './lib/decisions.js'
 import { appendTask, makeTaskRecord, readTasks, withinDays } from './lib/journal.js'
 import { summarize } from './lib/metrics.js'
 import { areaOf } from './lib/area.js'
 import { countDocs, looksLikeIdentifier, openIndex, searchKeyword } from './lib/search/db.js'
 import { reindex, syncIndex } from './lib/search/indexer.js'
+import { listCandidates, readCandidate, rejectCandidate, writeCandidate } from './lib/candidates.js'
+import { budgetState, readUsage, recordUsage } from './lib/budget.js'
+import { contentText, looksLikeCorrection, runReview } from './lib/review.js'
 
 export const name = 'selflearn'
 export const inject = ['tools']
@@ -33,20 +36,23 @@ const VERSION = JSON.parse(
 
 /**
  * Build the model-facing tools for one plugin instance.
- * @param {{config: object, paths: Record<string, string>, index: () => object}} deps - plugin state.
+ * @param {object} deps - plugin state and services.
  * @returns {object[]} tool definitions.
  */
-function buildTools({ config, paths, index }) {
+function buildTools(deps) {
+  const { config, paths, index, startActivation, reviewNow } = deps
+  const json = {
+    schema: { type: 'string' },
+    render: (_args, value) => [{ type: 'text', text: value }],
+  }
+
   return [
     defineTool({
       name: 'selflearn_status',
       description:
         'Report the dsh-selflearn version, its data directories and the state of the self-improvement loop.',
       parameters: {},
-      output: {
-        schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: value }],
-      },
+      output: json,
       async execute() {
         return JSON.stringify(buildStatus({ version: VERSION, config, paths }), null, 2)
       },
@@ -72,10 +78,7 @@ function buildTools({ config, paths, index }) {
         },
         supersedes: { type: 'string', description: 'Id of the decision this one replaces' },
       },
-      output: {
-        schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: value }],
-      },
+      output: json,
       async execute(args) {
         try {
           const record = await writeDecision(paths.decisions, {
@@ -104,13 +107,8 @@ function buildTools({ config, paths, index }) {
       name: 'selflearn_metrics',
       description:
         'Summarize the task journal: acceptance, rework, tool calls, retries and questions per task over the last days.',
-      parameters: {
-        days: { type: 'number', description: 'Window in days; defaults to 7' },
-      },
-      output: {
-        schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: value }],
-      },
+      parameters: { days: { type: 'number', description: 'Window in days; defaults to 7' } },
+      output: json,
       async execute(args) {
         const days = Number.isFinite(args.days) && args.days > 0 ? args.days : 7
         const records = withinDays(await readTasks(paths.tasks), days)
@@ -118,6 +116,7 @@ function buildTools({ config, paths, index }) {
           {
             windowDays: days,
             ...summarize(records),
+            budget: budgetState({ config, usage: await readUsage(paths.usage) }),
             note: 'accepted = default means the task closed without a correction; it is not the same evidence as an explicit acceptance',
           },
           null,
@@ -128,16 +127,13 @@ function buildTools({ config, paths, index }) {
     defineTool({
       name: 'selflearn_search',
       description:
-        'Search recorded decisions and past task episodes. Identifier-like queries (codes, paths, quoted phrases) go to the keyword stream first; prose queries rely on the same index in this milestone.',
+        'Search recorded decisions and past task episodes. Identifier-like queries (codes, paths, quoted phrases) go to the keyword stream first.',
       parameters: {
         query: { type: 'string', required: true, description: 'What to look for' },
         limit: { type: 'number', description: 'Maximum hits; defaults to 8' },
         area: { type: 'string', description: 'Restrict hits to one area' },
       },
-      output: {
-        schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: value }],
-      },
+      output: json,
       async execute(args) {
         const db = index()
         const query = String(args.query ?? '')
@@ -160,15 +156,9 @@ function buildTools({ config, paths, index }) {
       description:
         'Rebuild the search index from decision files and the task journal. The index is derived, so this is always safe.',
       parameters: {
-        mode: {
-          type: 'string',
-          description: 'rebuild (drop and refill) or sync (incremental); defaults to sync',
-        },
+        mode: { type: 'string', description: 'rebuild (drop and refill) or sync (incremental)' },
       },
-      output: {
-        schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: value }],
-      },
+      output: json,
       async execute(args) {
         const db = index()
         const mode = args.mode === 'rebuild' ? 'rebuild' : 'sync'
@@ -177,12 +167,51 @@ function buildTools({ config, paths, index }) {
         return JSON.stringify({ mode, ...result }, null, 2)
       },
     }),
+    defineTool({
+      name: 'selflearn_review',
+      description:
+        'Run the background review over the current episode and put any proposals into the inbox. Normally runs on its own after a correction.',
+      parameters: {},
+      output: json,
+      async execute(_args, exec) {
+        const agent = exec?.agent ?? null
+        if (agent === null) return JSON.stringify({ ok: false, reason: 'no-agent' })
+        const outcome = await reviewNow(agent, { manual: true })
+        return JSON.stringify(outcome, null, 2)
+      },
+    }),
+    defineTool({
+      name: 'selflearn_inbox',
+      description:
+        'List, show or reject improvement candidates. Nothing is applied here; applying is a separate, explicit step.',
+      parameters: {
+        action: { type: 'string', description: 'list (default), show or reject' },
+        id: { type: 'string', description: 'Candidate id for show or reject' },
+      },
+      output: json,
+      async execute(args) {
+        const action = args.action ?? 'list'
+        if (action === 'list') {
+          const candidates = await listCandidates(paths.inbox)
+          return JSON.stringify({ count: candidates.length, candidates }, null, 2)
+        }
+        if (typeof args.id !== 'string') return JSON.stringify({ ok: false, error: 'id-required' })
+        if (action === 'show') {
+          const candidate = await readCandidate(paths.inbox, args.id)
+          return JSON.stringify(candidate ?? { ok: false, error: 'not-found' }, null, 2)
+        }
+        if (action === 'reject') {
+          const archived = await rejectCandidate(paths.inbox, args.id)
+          return JSON.stringify(archived === null ? { ok: false, error: 'not-found' } : { ok: true, archived })
+        }
+        return JSON.stringify({ ok: false, error: 'unknown-action' })
+      },
+    }),
   ]
 }
 
 /**
- * Extract the owning agent from an event payload, tolerating both shapes the
- * Harness uses for agent-scoped events.
+ * Extract the owning agent from an event payload.
  * @param {unknown} payload - event payload.
  * @returns {{id: string, session?: object}|null} the agent when recognized.
  */
@@ -211,18 +240,89 @@ export function apply(ctx, rawConfig) {
   const config = loadConfig(rawConfig)
   const paths = resolvePaths(config)
 
-  /** Per-agent counters for the turn in progress. */
   const counters = new Map()
-  /** Lazily opened search index; most sessions never touch it. */
   let db = null
   const index = () => {
     if (db === null) db = openIndex(paths.index)
     return db
   }
 
+  const startActivation = (request) => {
+    const service = ctx.subagents ?? ctx.subagent
+    if (service === undefined || typeof service.startActivation !== 'function') {
+      throw new Error('subagent service is not available')
+    }
+    return service.startActivation(request)
+  }
+
+  /** Recent decision titles, used to stop the reviewer repeating itself. */
+  async function recentDecisions() {
+    return (await listDecisions(paths.decisions)).slice(-10).map((record) => record.title)
+  }
+
+  /** Last human message text in the current session. */
+  function lastUserText(agent) {
+    const messages = agent?.session?.deriveMessages?.() ?? []
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index]?.role === 'user') return contentText(messages[index])
+    }
+    return ''
+  }
+
+  /** Count review runs recorded today. */
+  async function reviewsToday(usage, now) {
+    const day = now.toISOString().slice(0, 10)
+    return usage.filter((record) => record.kind === 'review' && String(record.ts ?? '').startsWith(day)).length
+  }
+
+  /**
+   * Run one review and record its cost. Never throws to the caller.
+   * @param {object} agent - the agent to review.
+   * @param {{manual?: boolean}} [options] - manual runs skip the frequency caps.
+   * @returns {Promise<object>} outcome.
+   */
+  async function reviewNow(agent, options = {}) {
+    try {
+      const now = new Date()
+      const usage = await readUsage(paths.usage)
+      const budget = budgetState({ config, usage, date: now })
+      if (budget.state === 'stop' && options.manual !== true) {
+        return { ok: false, reason: 'budget-exhausted', budget }
+      }
+      if (options.manual !== true) {
+        if ((await reviewsToday(usage, now)) >= config.review.maxPerDay) {
+          return { ok: false, reason: 'daily-limit' }
+        }
+      }
+
+      const area = areaOf(cwdOf(agent), config.areas)
+      const outcome = await runReview({
+        agent,
+        config,
+        area,
+        decisions: await recentDecisions(),
+        startActivation,
+        writeCandidate: (raw) =>
+          writeCandidate(paths.inbox, raw, { evidence: [`session:${agent.id}`] }, now),
+        now,
+      })
+
+      if (outcome.ok) {
+        await recordUsage(paths.usage, {
+          kind: 'review',
+          costCny: config.review.costCny,
+          now,
+        })
+      }
+      return { ...outcome, area }
+    } catch (error) {
+      return { ok: false, reason: `error: ${error?.message ?? error}` }
+    }
+  }
+
   ctx.effect(() => {
-    const disposers = buildTools({ config, paths, index }).map((definition) =>
-      ctx.tools.register(definition),
+    const disposers = buildTools({ config, paths, index, startActivation, reviewNow }).map(
+      (definition) => ctx.tools.register(definition),
     )
     return () => {
       for (const dispose of disposers) {
@@ -253,8 +353,10 @@ export function apply(ctx, rawConfig) {
     const agent = agentOf(payload)
     if (agent === null) return
     const counter = counters.get(agent.id)
-    if (counter === undefined || counter.toolCalls === 0) return
+    if (counter === undefined) return
     counters.delete(agent.id)
+    if (counter.toolCalls === 0) return
+
     const record = makeTaskRecord({
       sessionId: agent.session?.id ?? agent.id,
       area: areaOf(counter.cwd, config.areas),
@@ -264,5 +366,11 @@ export function apply(ctx, rawConfig) {
       counters: counter,
     })
     appendTask(paths.tasks, record).catch(() => {})
+
+    if (config.review.enabled !== true) return
+    const corrected = looksLikeCorrection(lastUserText(agent))
+    const longEnough = counter.toolCalls >= config.review.minTurns
+    if (!corrected && !longEnough) return
+    reviewNow(agent).catch(() => {})
   })
 }

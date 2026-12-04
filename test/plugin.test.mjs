@@ -43,7 +43,15 @@ test('plugin entry registers its tools and disposes them', async (t) => {
   mod.apply(ctx, {})
   assert.deepEqual(
     registered.map((definition) => definition.name),
-    ['selflearn_status', 'selflearn_remember', 'selflearn_metrics', 'selflearn_search', 'selflearn_reindex'],
+    [
+      'selflearn_status',
+      'selflearn_remember',
+      'selflearn_metrics',
+      'selflearn_search',
+      'selflearn_reindex',
+      'selflearn_review',
+      'selflearn_inbox',
+    ],
   )
   assert.equal(typeof effectDisposer, 'function')
   effectDisposer()
@@ -53,6 +61,8 @@ test('plugin entry registers its tools and disposes them', async (t) => {
     'selflearn_metrics',
     'selflearn_search',
     'selflearn_reindex',
+    'selflearn_review',
+    'selflearn_inbox',
   ])
 })
 
