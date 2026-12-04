@@ -1,33 +1,84 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, readdir } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 
 /**
- * The plugin entry imports `@deepseek-ai/dsh-tools`, which resolves only inside
- * a Harness installation. The test therefore skips in a plain checkout and runs
- * a smoke check when the package is resolvable.
+ * The plugin entry imports `@deepseek-ai/dsh-tools`, which resolves only after
+ * the package dependencies are installed. The test skips in a bare checkout.
  */
-test('plugin entry loads and registers one tool', async (t) => {
-  let mod
+async function loadPlugin(t) {
   try {
-    mod = await import('../index.js')
+    return await import('../index.js')
   } catch (error) {
     t.skip(`@deepseek-ai/dsh-tools is not resolvable here: ${error.code ?? error.message}`)
-    return
+    return null
   }
+}
+
+test('plugin entry registers its tools and disposes them', async (t) => {
+  const mod = await loadPlugin(t)
+  if (mod === null) return
 
   assert.equal(mod.name, 'selflearn')
   assert.deepEqual(mod.inject, ['tools'])
 
   const registered = []
+  const disposed = []
   let effectDisposer = null
   const ctx = {
-    tools: { register: (definition) => { registered.push(definition); return () => {} } },
-    effect: (fn) => { effectDisposer = fn() },
-    logger: { info() {} },
+    tools: {
+      register: (definition) => {
+        registered.push(definition)
+        return () => disposed.push(definition.name)
+      },
+    },
+    effect: (fn) => {
+      effectDisposer = fn()
+    },
   }
 
   mod.apply(ctx, {})
-  assert.equal(registered.length, 1)
-  assert.equal(registered[0].name ?? registered[0].definition?.name, 'selflearn_status')
+  assert.deepEqual(
+    registered.map((definition) => definition.name),
+    ['selflearn_status', 'selflearn_remember'],
+  )
   assert.equal(typeof effectDisposer, 'function')
+  effectDisposer()
+  assert.deepEqual(disposed, ['selflearn_status', 'selflearn_remember'])
+})
+
+test('selflearn_remember writes a decision and refuses a duplicate', async (t) => {
+  const mod = await loadPlugin(t)
+  if (mod === null) return
+
+  const home = await mkdtemp(path.join(os.tmpdir(), 'selflearn-home-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const registered = []
+    const ctx = {
+      tools: { register: (definition) => { registered.push(definition); return () => {} } },
+      effect: (fn) => { fn() },
+    }
+    mod.apply(ctx, {})
+    const remember = registered.find((definition) => definition.name === 'selflearn_remember')
+    assert.ok(remember, 'selflearn_remember must be registered')
+
+    const first = JSON.parse(await remember.execute({ title: 'Pick SQLite', body: 'One file, FTS5 built in' }))
+    assert.equal(first.ok, true)
+    assert.match(first.id, /^dec-\d{8}-\d{6}-[0-9a-f]{4}$/)
+
+    const files = await readdir(path.join(home, 'selflearn', 'decisions'))
+    assert.deepEqual(files, [`${first.id}.md`])
+
+    const second = JSON.parse(await remember.execute({ title: 'Pick SQLite', body: 'One file, FTS5 built in' }))
+    assert.equal(second.ok, false)
+    assert.equal(second.error, 'DUPLICATE_DECISION')
+    assert.equal(second.existingId, first.id)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
 })
