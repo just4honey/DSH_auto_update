@@ -10,7 +10,9 @@ Design: [`docs/design/2026-12-04-agent-self-improvement-design.md`](docs/design/
 
 ## Status
 
-Milestone 0: package skeleton and the `selflearn_status` diagnostic tool.
+Release 0.1.0: decision store, task journal and metrics, keyword and hybrid
+search with local embeddings, background review, candidate inbox, apply with a
+git commit, nightly maintenance and a weekly improvement session.
 
 ## Install
 
@@ -41,10 +43,33 @@ The row config accepts these keys; anything else is ignored with a warning:
 | `search.alpha` | `0.7` | Weight of the semantic stream in hybrid search |
 | `search.model` | `Xenova/paraphrase-multilingual-MiniLM-L12-v2` | Local embedding model |
 | `journal.acceptAfterDays` | `7` | Days without edits before a task counts as accepted |
+| `weekly.enabled` | `true` | Keep one weekly improvement session scheduled |
+| `weekly.weekday` | `MO` | Weekly session weekday |
+| `weekly.hour` / `weekly.minute` | `10` / `0` | Weekly session time |
+| `weekly.timeZone` | `Europe/Moscow` | Zone for the weekly schedule |
+| `review.costCny` | `0.05` | Recorded cost of one background review |
+| `review.maxEpisodeChars` | `12000` | Transcript budget for one review |
 
 ## Tools
 
-- `selflearn_status` — version, data paths and which of them already exist.
+| Tool | Purpose |
+|---|---|
+| `selflearn_status` | Version, data paths and which of them already exist |
+| `selflearn_remember` | Record a decision with provenance and supersede links |
+| `selflearn_metrics` | Acceptance, rework, tool calls and budget for a window |
+| `selflearn_search` | Hybrid search over decisions and past episodes |
+| `selflearn_reindex` | Rebuild or sync the derived index and vectors |
+| `selflearn_review` | Run the background review on the current episode |
+| `selflearn_inbox` | List, show or reject candidates |
+| `selflearn_apply` | Apply a candidate: rule block, staged skill or decision |
+
+## Scripts
+
+```
+node scripts/init-core.mjs              # git + .gitignore + rules block in $DSH_HOME
+node scripts/bootstrap-areas.mjs        # five working spaces with AGENTS.local.md
+node scripts/purge-legacy-memory.mjs --confirm
+```
 
 ## Test
 

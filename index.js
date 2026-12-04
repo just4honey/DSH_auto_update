@@ -28,9 +28,10 @@ import { createEmbedder, defaultCacheDir } from './lib/search/embed.js'
 import { fuse } from './lib/search/fusion.js'
 import { archiveCandidate, listCandidates, readCandidate, rejectCandidate, writeCandidate } from './lib/candidates.js'
 import { applyCandidate } from './lib/apply.js'
-import { ensureDir } from './lib/fsx.js'
+import { ensureDir, readFileOrEmpty, writeFileAtomic } from './lib/fsx.js'
 import { budgetState, readUsage, recordUsage } from './lib/budget.js'
 import { contentText, looksLikeCorrection, runReview } from './lib/review.js'
+import { WEEKLY_TITLE, isDue, weeklyPrompt, weeklyRrule } from './lib/maintenance.js'
 
 export const name = 'selflearn'
 export const inject = ['tools', 'subagents']
@@ -418,11 +419,61 @@ export function apply(ctx, rawConfig) {
     }
   }
 
+  /**
+   * Rebuild the derived index and embed what is new. Runs at most once a day
+   * and never touches the stores themselves.
+   */
+  async function maintenanceTick() {
+    try {
+      const state = JSON.parse((await readFileOrEmpty(paths.state)) || '{}')
+      if (!isDue(state.lastMaintenance, new Date())) return
+      const db = index()
+      await syncIndex(db, { paths })
+      if (config.search.enabled === true) await syncVectors(db, { embedder: getEmbedder() })
+      await writeFileAtomic(
+        paths.state,
+        JSON.stringify({ ...state, lastMaintenance: new Date().toISOString() }, null, 2),
+      )
+    } catch {
+      // Maintenance is best-effort; a failure must never affect the session.
+    }
+  }
+
+  /**
+   * Keep exactly one weekly improvement session scheduled.
+   * @returns {Promise<{exists?: boolean, created?: boolean, skipped?: boolean, error?: string}>} outcome.
+   */
+  async function ensureWeeklySession() {
+    if (config.weekly.enabled !== true) return { skipped: true }
+    const schedule = ctx.get('schedule')
+    if (schedule === undefined) return { skipped: true }
+    try {
+      const listed = await schedule.list({ active: true })
+      const tasks = Array.isArray(listed) ? listed : (listed?.tasks ?? [])
+      if (tasks.some((task) => task?.title === WEEKLY_TITLE)) return { exists: true }
+      await schedule.create({
+        title: WEEKLY_TITLE,
+        prompt: weeklyPrompt(),
+        timing: { kind: 'rrule', rrule: weeklyRrule(config.weekly) },
+        target: { kind: 'new_once' },
+      })
+      return { created: true }
+    } catch (error) {
+      return { error: String(error?.message ?? error) }
+    }
+  }
+
   ctx.effect(() => {
     const disposers = buildTools({ config, paths, index, startActivation, reviewNow, getEmbedder }).map(
       (definition) => ctx.tools.register(definition),
     )
+    const timer = setInterval(() => {
+      maintenanceTick().catch(() => {})
+    }, 60 * 60 * 1000)
+    if (typeof timer.unref === 'function') timer.unref()
+    ensureWeeklySession().catch(() => {})
     return () => {
+      clearInterval(timer)
       for (const dispose of disposers) {
         if (typeof dispose === 'function') dispose()
       }
