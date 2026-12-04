@@ -21,7 +21,9 @@ plugin_manager action=install_bundle target=<absolute path to this package>
 ```
 
 The package is linked, not copied, so later edits take effect after a plugin
-reload or a Harness restart.
+reload or a Harness restart. The profile installer does not install the
+dependencies of a linked package: run `npm install` in this directory once, and
+again whenever `dependencies` changes.
 
 ## Configuration
 
