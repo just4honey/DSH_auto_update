@@ -32,6 +32,7 @@ tools/
 plugins/
 profiles/
 memory/
+backup/
 
 # Self-learn runtime — derived or machine-local
 selflearn/index.db

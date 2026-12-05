@@ -73,3 +73,18 @@ test('findDuplicate compares the content hash, not the file name', async () => {
   assert.ok(found)
   assert.equal(await findDuplicate(dir, contentHash('A', 'C')), null)
 })
+
+test('writeDecision records constraint strength and defaults to decision', async () => {
+  const dir = await tempDir()
+  const plain = await writeDecision(dir, { title: 'Plain', body: 'plain body' }, FIXED)
+  assert.equal(plain.strength, 'decision')
+  const constraint = await writeDecision(
+    dir,
+    { title: 'No rights changes', body: 'requires approval', strength: 'constraint' },
+    new Date('2026-12-05T10:00:00.000Z'),
+  )
+  assert.equal(constraint.strength, 'constraint')
+  const [first, second] = await listDecisions(dir)
+  assert.equal(first.strength, 'decision')
+  assert.equal(second.strength, 'constraint')
+})

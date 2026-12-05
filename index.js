@@ -25,6 +25,7 @@ import { areaOf } from './lib/area.js'
 import { countDocs, countVectors, looksLikeIdentifier, openIndex, searchKeyword, searchVectors } from './lib/search/db.js'
 import { reindex, syncIndex, syncVectors } from './lib/search/indexer.js'
 import { createEmbedder, defaultCacheDir } from './lib/search/embed.js'
+import { buildContextText, selectContext } from './lib/context.js'
 import { fuse } from './lib/search/fusion.js'
 import { archiveCandidate, listCandidates, readCandidate, rejectCandidate, writeCandidate } from './lib/candidates.js'
 import { applyCandidate } from './lib/apply.js'
@@ -47,7 +48,7 @@ const VERSION = JSON.parse(
  * @returns {object[]} tool definitions.
  */
 function buildTools(deps) {
-  const { config, paths, index, startActivation, reviewNow, getEmbedder } = deps
+  const { config, paths, index, startActivation, reviewNow, getEmbedder, refreshContexts } = deps
   const json = {
     schema: { type: 'string' },
     render: (_args, value) => [{ type: 'text', text: value }],
@@ -84,6 +85,11 @@ function buildTools(deps) {
           description: 'Comma-separated references, for example "session:abc,task:1733"',
         },
         supersedes: { type: 'string', description: 'Id of the decision this one replaces' },
+        strength: {
+          type: 'string',
+          description:
+            'decision (default) can be re-opened by new evidence; constraint changes only with an explicit approval',
+        },
       },
       output: json,
       async execute(args) {
@@ -98,8 +104,10 @@ function buildTools(deps) {
                 : [],
             supersedes: args.supersedes,
             provenance: 'agent',
+            strength: args.strength,
           })
-          return JSON.stringify({ ok: true, id: record.id, path: record.path })
+          refreshContexts().catch(() => {})
+          return JSON.stringify({ ok: true, id: record.id, strength: record.strength, path: record.path })
         } catch (error) {
           return JSON.stringify({
             ok: false,
@@ -288,6 +296,25 @@ function buildTools(deps) {
         return JSON.stringify({ ok: false, error: 'unknown-action' })
       },
     }),
+    defineTool({
+      name: 'selflearn_context',
+      description:
+        'Show the decision block that would be injected into a session in the given area: constraints first, then revisable decisions, with the review rule.',
+      parameters: {
+        area: { type: 'string', description: 'Area id; defaults to core' },
+      },
+      output: json,
+      async execute(args) {
+        const area = typeof args.area === 'string' && args.area !== '' ? args.area : 'core'
+        const decisions = await listDecisions(paths.decisions)
+        const selection = selectContext(decisions, area)
+        return JSON.stringify(
+          { area, ...selection, text: buildContextText(selection, area) },
+          null,
+          2,
+        )
+      },
+    }),
   ]
 }
 
@@ -336,6 +363,26 @@ export function apply(ctx, rawConfig) {
   const index = () => {
     if (db === null) db = openIndex(paths.index)
     return db
+  }
+
+  /** Prompt blocks per area, rebuilt when decisions change. */
+  let contextByArea = new Map()
+
+  /**
+   * Rebuild the per-area prompt blocks from the decision store.
+   * @returns {Promise<void>} resolves when the cache is replaced.
+   */
+  async function refreshContexts() {
+    try {
+      const decisions = await listDecisions(paths.decisions)
+      const next = new Map()
+      for (const area of ['unknown', ...Object.keys(config.areas)]) {
+        next.set(area, buildContextText(selectContext(decisions, area), area))
+      }
+      contextByArea = next
+    } catch {
+      // A broken decision file must not break prompt assembly.
+    }
   }
 
   /** AbortController per review run, so a stalled child cannot leak. */
@@ -445,7 +492,7 @@ export function apply(ctx, rawConfig) {
    */
   async function ensureWeeklySession() {
     if (config.weekly.enabled !== true) return { skipped: true }
-    const schedule = ctx.get('schedule')
+    const schedule = typeof ctx.get === 'function' ? ctx.get('schedule') : undefined
     if (schedule === undefined) return { skipped: true }
     try {
       const listed = await schedule.list({ active: true })
@@ -464,16 +511,40 @@ export function apply(ctx, rawConfig) {
   }
 
   ctx.effect(() => {
-    const disposers = buildTools({ config, paths, index, startActivation, reviewNow, getEmbedder }).map(
+    const disposers = buildTools({
+      config,
+      paths,
+      index,
+      startActivation,
+      reviewNow,
+      getEmbedder,
+      refreshContexts,
+    }).map(
       (definition) => ctx.tools.register(definition),
     )
+    let disposeSection = null
+    if (ctx.systemPrompt !== undefined && typeof ctx.systemPrompt.section === 'function') {
+      disposeSection = ctx.systemPrompt.section({
+        name: 'selflearn-context',
+        order: 3500,
+        text: (assembly) => {
+          const agent = assembly?.scope ?? assembly?.agent ?? null
+          const cwd = agent?.session?.meta?.cwd ?? agent?.session?.header?.cwd
+          return contextByArea.get(areaOf(cwd, config.areas)) ?? ''
+        },
+      })
+    }
+    refreshContexts().catch(() => {})
+
     const timer = setInterval(() => {
       maintenanceTick().catch(() => {})
+      refreshContexts().catch(() => {})
     }, 60 * 60 * 1000)
     if (typeof timer.unref === 'function') timer.unref()
     ensureWeeklySession().catch(() => {})
     return () => {
       clearInterval(timer)
+      if (typeof disposeSection === 'function') disposeSection()
       for (const dispose of disposers) {
         if (typeof dispose === 'function') dispose()
       }

@@ -52,6 +52,7 @@ test('plugin entry registers its tools and disposes them', async (t) => {
       'selflearn_apply',
       'selflearn_review',
       'selflearn_inbox',
+      'selflearn_context',
     ],
   )
   assert.equal(typeof effectDisposer, 'function')
@@ -65,6 +66,7 @@ test('plugin entry registers its tools and disposes them', async (t) => {
     'selflearn_apply',
     'selflearn_review',
     'selflearn_inbox',
+    'selflearn_context',
   ])
 })
 
