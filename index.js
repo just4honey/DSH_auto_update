@@ -496,7 +496,11 @@ export function apply(ctx, rawConfig) {
     if (schedule === undefined) return { skipped: true }
     try {
       const listed = await schedule.list({ active: true })
-      const tasks = Array.isArray(listed) ? listed : (listed?.tasks ?? [])
+      const tasks = Array.isArray(listed)
+        ? listed
+        : Array.isArray(listed?.items)
+          ? listed.items
+          : (listed?.tasks ?? [])
       if (tasks.some((task) => task?.title === WEEKLY_TITLE)) return { exists: true }
       await schedule.create({
         title: WEEKLY_TITLE,

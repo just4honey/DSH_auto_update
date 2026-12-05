@@ -166,3 +166,52 @@ test('subagents do not receive the block', async (t) => {
   await handlers['agent/created']({ agent })
   assert.equal(sections.length, 0)
 })
+
+test('the weekly session is not duplicated when the schedule list reports items', async (t) => {
+  const mod = await loadPlugin(t)
+  if (mod === null) return
+  const created = []
+  const ctx = {
+    tools: { register: () => () => {} },
+    effect: (fn) => { fn() },
+    on: () => {},
+    get: (name) =>
+      name === 'schedule'
+        ? {
+            list: async () => ({ items: [{ title: 'Selflearn: недельный обзор улучшений' }], total: 1 }),
+            create: async (task) => {
+              created.push(task)
+              return task
+            },
+          }
+        : undefined,
+  }
+  mod.apply(ctx, {})
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(created, [])
+})
+
+test('the weekly session is created once when the schedule list is empty', async (t) => {
+  const mod = await loadPlugin(t)
+  if (mod === null) return
+  const created = []
+  const ctx = {
+    tools: { register: () => () => {} },
+    effect: (fn) => { fn() },
+    on: () => {},
+    get: (name) =>
+      name === 'schedule'
+        ? {
+            list: async () => ({ items: [], total: 0 }),
+            create: async (task) => {
+              created.push(task)
+              return task
+            },
+          }
+        : undefined,
+  }
+  mod.apply(ctx, {})
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(created.length, 1)
+  assert.match(created[0].prompt, /selflearn_metrics/)
+})
