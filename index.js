@@ -35,7 +35,7 @@ import { contentText, looksLikeCorrection, runReview } from './lib/review.js'
 import { WEEKLY_TITLE, isDue, weeklyPrompt, weeklyRrule } from './lib/maintenance.js'
 
 export const name = 'selflearn'
-export const inject = ['tools', 'subagents']
+export const inject = ['tools', 'subagents', 'systemPrompt']
 
 /** Package version, read once so the status tool never guesses. */
 const VERSION = JSON.parse(

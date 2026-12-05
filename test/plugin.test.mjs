@@ -22,7 +22,7 @@ test('plugin entry registers its tools and disposes them', async (t) => {
   if (mod === null) return
 
   assert.equal(mod.name, 'selflearn')
-  assert.deepEqual(mod.inject, ['tools', 'subagents'])
+  assert.deepEqual(mod.inject, ['tools', 'subagents', 'systemPrompt'])
 
   const registered = []
   const disposed = []
