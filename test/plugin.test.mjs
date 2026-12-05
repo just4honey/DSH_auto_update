@@ -104,3 +104,65 @@ test('selflearn_remember writes a decision and refuses a duplicate', async (t) =
     else process.env.DSH_HOME = previous
   }
 })
+
+test('a live agent gets the scoped decision block as a prompt section', async (t) => {
+  const mod = await loadPlugin(t)
+  if (mod === null) return
+
+  const home = await mkdtemp(path.join(os.tmpdir(), 'selflearn-agent-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    const { writeDecision } = await import('../lib/decisions.js')
+    await writeDecision(
+      path.join(home, 'selflearn', 'decisions'),
+      { title: 'Use pnpm here', body: 'failed installs', area: 'bpmn' },
+      new Date('2026-12-04T10:00:00Z'),
+    )
+
+    const handlers = {}
+    const sections = []
+    const ctx = {
+      tools: { register: () => () => {} },
+      effect: (fn) => { fn() },
+      on: (name, fn) => { handlers[name] = fn },
+    }
+    mod.apply(ctx, {})
+    assert.equal(typeof handlers['agent/created'], 'function')
+
+    const agent = {
+      id: 'agent-1',
+      session: { id: 's1', header: { origin: 'user', cwd: '/tmp/bpmn-area' }, meta: { cwd: '/tmp/bpmn-area' } },
+      ctx: { systemPrompt: { section: (definition) => { sections.push(definition); return () => {} } } },
+    }
+    await handlers['agent/created']({ agent })
+
+    assert.equal(sections.length, 1)
+    assert.equal(sections[0].name, 'selflearn-context')
+    assert.match(sections[0].text, /Use pnpm here/)
+    assert.match(sections[0].text, /Новые данные важнее старых записей/)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  }
+})
+
+test('subagents do not receive the block', async (t) => {
+  const mod = await loadPlugin(t)
+  if (mod === null) return
+  const handlers = {}
+  const sections = []
+  const ctx = {
+    tools: { register: () => () => {} },
+    effect: (fn) => { fn() },
+    on: (name, fn) => { handlers[name] = fn },
+  }
+  mod.apply(ctx, {})
+  const agent = {
+    id: 'agent-2',
+    session: { id: 's2', header: { origin: 'subagent' }, meta: { cwd: '/tmp/w' } },
+    ctx: { systemPrompt: { section: (definition) => { sections.push(definition); return () => {} } } },
+  }
+  await handlers['agent/created']({ agent })
+  assert.equal(sections.length, 0)
+})

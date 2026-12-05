@@ -522,18 +522,6 @@ export function apply(ctx, rawConfig) {
     }).map(
       (definition) => ctx.tools.register(definition),
     )
-    let disposeSection = null
-    if (ctx.systemPrompt !== undefined && typeof ctx.systemPrompt.section === 'function') {
-      disposeSection = ctx.systemPrompt.section({
-        name: 'selflearn-context',
-        order: 3500,
-        text: (assembly) => {
-          const agent = assembly?.scope ?? assembly?.agent ?? null
-          const cwd = agent?.session?.meta?.cwd ?? agent?.session?.header?.cwd
-          return contextByArea.get(areaOf(cwd, config.areas)) ?? ''
-        },
-      })
-    }
     refreshContexts().catch(() => {})
 
     const timer = setInterval(() => {
@@ -544,7 +532,10 @@ export function apply(ctx, rawConfig) {
     ensureWeeklySession().catch(() => {})
     return () => {
       clearInterval(timer)
-      if (typeof disposeSection === 'function') disposeSection()
+      for (const dispose of sectionDisposers.values()) {
+        if (typeof dispose === 'function') dispose()
+      }
+      sectionDisposers.clear()
       for (const dispose of disposers) {
         if (typeof dispose === 'function') dispose()
       }
@@ -552,6 +543,43 @@ export function apply(ctx, rawConfig) {
         db.close()
         db = null
       }
+    }
+  })
+
+  /** Section disposers for live agents, so a scope can be cleaned explicitly. */
+  const sectionDisposers = new Map()
+
+  ctx.on('agent/created', async (payload) => {
+    const agent = agentOf(payload)
+    if (agent === null) return
+    if (agent.session?.header?.origin === 'subagent') return
+    if (typeof agent.ctx?.systemPrompt?.section !== 'function') return
+    await refreshContexts()
+    const area = areaOf(cwdOf(agent), config.areas)
+    const text = contextByArea.get(area) ?? ''
+    if (text === '') return
+    try {
+      const dispose = agent.ctx.systemPrompt.section({
+        name: 'selflearn-context',
+        order: 3500,
+        text,
+      })
+      sectionDisposers.set(agent.id, dispose)
+    } catch {
+      // A prompt section cannot be registered twice; the first one wins.
+    }
+  })
+
+  ctx.on('agent/disposed', (payload) => {
+    const agent = agentOf(payload) ?? payload
+    const id = agent?.id
+    if (typeof id !== 'string') return
+    const dispose = sectionDisposers.get(id)
+    sectionDisposers.delete(id)
+    if (typeof dispose === 'function') {
+      try {
+        dispose()
+      } catch {}
     }
   })
 
