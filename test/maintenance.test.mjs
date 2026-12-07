@@ -23,8 +23,9 @@ test('summarizeMaintenance fills missing fields', () => {
 })
 
 test('recurringPrompt asks for metrics, inbox and a decision question', () => {
-  const prompt = recurringPrompt()
-  assert.match(prompt, /selflearn_metrics/)
+  const prompt = recurringPrompt(3)
+  assert.match(prompt, /selflearn_metrics с days=3/)
+  assert.match(prompt, /пять чисел периода/)
   assert.match(prompt, /selflearn_inbox/)
   assert.match(prompt, /что применяем/)
   assert.match(prompt, /Ничего не применяй/)

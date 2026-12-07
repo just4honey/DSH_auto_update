@@ -504,7 +504,7 @@ export function apply(ctx, rawConfig) {
       if (tasks.some((task) => task?.title === RECURRING_TITLE)) return { exists: true }
       await schedule.create({
         title: RECURRING_TITLE,
-        prompt: recurringPrompt(),
+        prompt: recurringPrompt(config.recurring.intervalDays),
         timing: { kind: 'rrule', rrule: recurringRrule(config.recurring) },
         target: { kind: 'new_once' },
       })
