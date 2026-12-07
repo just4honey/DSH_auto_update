@@ -10,7 +10,7 @@ Design: [`docs/design/2026-12-04-agent-self-improvement-design.md`](docs/design/
 
 ## Status
 
-Release 0.1.0: decision store, task journal and metrics, keyword and hybrid
+Release 0.1.1: decision store, task journal and metrics, keyword and hybrid
 search with local embeddings, background review, candidate inbox, apply with a
 git commit, nightly maintenance and a weekly improvement session.
 
@@ -43,10 +43,10 @@ The row config accepts these keys; anything else is ignored with a warning:
 | `search.alpha` | `0.7` | Weight of the semantic stream in hybrid search |
 | `search.model` | `Xenova/paraphrase-multilingual-MiniLM-L12-v2` | Local embedding model |
 | `journal.acceptAfterDays` | `7` | Days without edits before a task counts as accepted |
-| `weekly.enabled` | `true` | Keep one weekly improvement session scheduled |
-| `weekly.weekday` | `MO` | Weekly session weekday |
-| `weekly.hour` / `weekly.minute` | `10` / `0` | Weekly session time |
-| `weekly.timeZone` | `Europe/Moscow` | Zone for the weekly schedule |
+| `recurring.enabled` | `true` | Keep one recurring improvement session scheduled |
+| `recurring.intervalDays` | `3` | Days between improvement sessions |
+| `recurring.hour` / `recurring.minute` | `10` / `0` | Recurring session time |
+| `recurring.timeZone` | `Europe/Moscow` | Zone for the recurring schedule |
 | `review.costCny` | `0.05` | Recorded cost of one background review |
 | `review.maxEpisodeChars` | `12000` | Transcript budget for one review |
 

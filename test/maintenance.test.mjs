@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { WEEKLY_TITLE, isDue, summarizeMaintenance, weeklyPrompt, weeklyRrule } from '../lib/maintenance.js'
+import { RECURRING_TITLE, isDue, recurringPrompt, recurringRrule, summarizeMaintenance } from '../lib/maintenance.js'
 
 test('isDue is true without a previous run or with a broken timestamp', () => {
   const now = new Date('2026-12-04T10:00:00Z')
@@ -22,20 +22,20 @@ test('summarizeMaintenance fills missing fields', () => {
   assert.equal(summary.vectors.embedded, 0)
 })
 
-test('weeklyPrompt asks for metrics, inbox and a decision question', () => {
-  const prompt = weeklyPrompt()
+test('recurringPrompt asks for metrics, inbox and a decision question', () => {
+  const prompt = recurringPrompt()
   assert.match(prompt, /selflearn_metrics/)
   assert.match(prompt, /selflearn_inbox/)
   assert.match(prompt, /что применяем/)
   assert.match(prompt, /Ничего не применяй/)
 })
 
-test('weeklyRrule builds a valid weekly document', () => {
-  const rrule = weeklyRrule({ weekday: 'MO', hour: 9, minute: 30, timeZone: 'Europe/Moscow' })
-  assert.match(rrule, /^DTSTART;TZID=Europe\/Moscow:20260101T093000/)
-  assert.match(rrule, /RRULE:FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=30/)
+test('recurringRrule builds every-three-days from the anchor day', () => {
+  const rrule = recurringRrule({ intervalDays: 3, hour: 9, minute: 30, timeZone: 'Europe/Moscow' }, new Date('2026-12-10T00:00:00Z'))
+  assert.match(rrule, /^DTSTART;TZID=Europe\/Moscow:20261210T093000/)
+  assert.match(rrule, /RRULE:FREQ=DAILY;INTERVAL=3/)
 })
 
-test('WEEKLY_TITLE is a stable human-readable name', () => {
-  assert.equal(WEEKLY_TITLE, 'Selflearn: недельный обзор улучшений')
+test('RECURRING_TITLE is a stable human-readable name', () => {
+  assert.equal(RECURRING_TITLE, 'Selflearn: обзор улучшений')
 })

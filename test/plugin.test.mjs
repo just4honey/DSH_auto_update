@@ -178,7 +178,7 @@ test('the weekly session is not duplicated when the schedule list reports items'
     get: (name) =>
       name === 'schedule'
         ? {
-            list: async () => ({ items: [{ title: 'Selflearn: недельный обзор улучшений' }], total: 1 }),
+            list: async () => ({ items: [{ title: 'Selflearn: обзор улучшений' }], total: 1 }),
             create: async (task) => {
               created.push(task)
               return task

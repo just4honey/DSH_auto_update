@@ -32,7 +32,7 @@ import { applyCandidate } from './lib/apply.js'
 import { ensureDir, readFileOrEmpty, writeFileAtomic } from './lib/fsx.js'
 import { budgetState, readUsage, recordUsage } from './lib/budget.js'
 import { contentText, looksLikeCorrection, runReview } from './lib/review.js'
-import { WEEKLY_TITLE, isDue, weeklyPrompt, weeklyRrule } from './lib/maintenance.js'
+import { RECURRING_TITLE, isDue, recurringPrompt, recurringRrule } from './lib/maintenance.js'
 
 export const name = 'selflearn'
 export const inject = ['tools', 'subagents', 'systemPrompt']
@@ -487,11 +487,11 @@ export function apply(ctx, rawConfig) {
   }
 
   /**
-   * Keep exactly one weekly improvement session scheduled.
+   * Keep exactly one recurring improvement session scheduled.
    * @returns {Promise<{exists?: boolean, created?: boolean, skipped?: boolean, error?: string}>} outcome.
    */
-  async function ensureWeeklySession() {
-    if (config.weekly.enabled !== true) return { skipped: true }
+  async function ensureRecurringSession() {
+    if (config.recurring.enabled !== true) return { skipped: true }
     const schedule = typeof ctx.get === 'function' ? ctx.get('schedule') : undefined
     if (schedule === undefined) return { skipped: true }
     try {
@@ -501,11 +501,11 @@ export function apply(ctx, rawConfig) {
         : Array.isArray(listed?.items)
           ? listed.items
           : (listed?.tasks ?? [])
-      if (tasks.some((task) => task?.title === WEEKLY_TITLE)) return { exists: true }
+      if (tasks.some((task) => task?.title === RECURRING_TITLE)) return { exists: true }
       await schedule.create({
-        title: WEEKLY_TITLE,
-        prompt: weeklyPrompt(),
-        timing: { kind: 'rrule', rrule: weeklyRrule(config.weekly) },
+        title: RECURRING_TITLE,
+        prompt: recurringPrompt(),
+        timing: { kind: 'rrule', rrule: recurringRrule(config.recurring) },
         target: { kind: 'new_once' },
       })
       return { created: true }
@@ -533,7 +533,7 @@ export function apply(ctx, rawConfig) {
       refreshContexts().catch(() => {})
     }, 60 * 60 * 1000)
     if (typeof timer.unref === 'function') timer.unref()
-    ensureWeeklySession().catch(() => {})
+    ensureRecurringSession().catch(() => {})
     return () => {
       clearInterval(timer)
       for (const dispose of sectionDisposers.values()) {
